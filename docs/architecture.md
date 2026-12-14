@@ -525,3 +525,7 @@ macOS arm64 已构建并完成模拟 Host API 的无界面识别与回收验证�
 官方「脚本」插件在独立进程内保存配置、索引与运行脚本，并复用全局搜索和隔离 HTML 视图。宿主新增需单独声明的原生路径选择能力，同时将 macOS 进程环境的 PATH 纳入白名单。会话授权与跨平台边界见 [ADR 0088](adr/0088-script-plugin-path-picker.md)。
 
 脚本输出、退出状态和临时日志继续由官方脚本插件管理。宿主通过 Wails Notifications 提供授权进程可调用的纯文本通知接口。见 [ADR 0089](adr/0089-script-results-and-notifications.md)。
+
+### 内置插件受控自动升级
+
+普通发行启动现通过 `syncBundledPlugins` 对 `system.app-search`、`system.settings` 和 `system.plugin-manager` 执行缺失安装与受控版本升级：仅在宿主内嵌版本严格高于已安装版本时，核对宿主记录在 `.sinan-state/bundled-plugins` 的托管基线指纹（无历史基线时按只读包内容与目录形态识别未修改的发行快照），再复用内核 `PreviewPackage` / `ApplyPackage` 事务升级并保留 `.sinan-state` 中的配置、缓存与数据；升级原生插件失败自动回滚。开发链接、本地修改与损坏目录保持原样并记录诊断提示，历史非扁平 `system.plugin-manager` 及退役 `system.plugin-store` 继续由 `pluginmanager.Migrate` 处理。业务仍留在插件层，不改变公共协议、SDK 或权限边界，见 [ADR 0095](adr/0095-bundled-plugin-auto-upgrade.md)。

@@ -93,7 +93,7 @@ func run() error {
 	}
 	migrationNotice := ""
 	if useBundledPlugins {
-		if err := installMissingBundledPlugins(manager); err != nil {
+		if err := syncBundledPlugins(manager); err != nil {
 			migrationNotice = err.Error()
 		}
 	}

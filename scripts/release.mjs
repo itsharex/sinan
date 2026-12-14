@@ -78,7 +78,7 @@ function publish(tag, version) {
   if (actual.length !== files.length || files.some(name => !actual.some(asset => asset.name === name && asset.size === readFileSync(join(output, name)).length))) throw new Error('远端草稿资产不完整，请检查后重试');
   command('gh', ['release', 'edit', tag, '--draft=false', ...(version.includes('-') ? ['--prerelease', '--latest=false'] : ['--prerelease=false'])]);
 }
-const releaseNotes = `三平台便携构建，内嵌应用检索、设置和插件中心；首次正常启动安装缺失的内置插件，已有安装保留。退出旧实例后再替换应用，用户配置与数据不在发行目录内。
+const releaseNotes = `三平台便携构建，内嵌应用检索、设置和插件中心；正常启动自动安装缺失的内置插件，并按版本受控升级未修改的内置插件，保留本地修改与用户数据。退出旧实例后再替换应用，用户配置与数据不在发行目录内。
 
 macOS：解压 Sinan.app 后移入 Applications。仅 ad-hoc 签名，未经 Developer ID 签名或公证，Gatekeeper 可能阻止打开。
 Windows：解压整个目录，运行 sinan.exe；需要 WebView2 Runtime 119+。无安装器或 Authenticode 签名。

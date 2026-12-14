@@ -437,3 +437,9 @@ macOS、Windows、Linux 共用的插件包下载器将单个候选的时限从�
 三端共用 Go 搜索路径与前端 Shell 状态优化：内核新增纯内存 `SearchSnapshot` 与 `AvailablePlugins`，并在插件实例创建时缓存包内图标，避免搜索路径反复读盘与计算依赖目录指纹；搜索协调器增加 35 毫秒短合并窗口与有界 PNG 图标校验缓存；应用检索预处理匹配字段与首字母并对冷图标做有界并发读取（保留原有磁盘缓存格式与各平台图标提取实现）；前端移除“搜索中…”状态文案及指南针偏转动画，输入时保留上一轮结果与选区直至新结果覆盖，同时以 `requestAnimationFrame` 合帧上报高度并在宿主布局未变时跳过原生窗口缩放与定位。本次不改动公开协议、SDK、权限边界或插件商店格式，不涉及两个独立插件仓库联动。
 
 macOS arm64 本地通过前端无界面测试（含新增搜索状态机用例）、主题与 UI 桥 JS 测试、前端类型检查与生产构建、本机桌面及内置插件构建、`go vet`，以及相关包的 Go 竞态回归；Windows 与 Linux 的 amd64、arm64 完成 `internal/kernel`、`internal/search`、`plugins/system-app-search/cmd` 交叉编译检查，三平台 CI 已纳入新增前端状态机用例。未在本地执行真实桌面、原生 WebView（WKWebView/WebView2/WebKitGTK）、输入法、窗口缩放手感及 Windows/Linux 目标机实测。
+
+### 内置插件受控自动升级
+
+三端共用 `apps/desktop/bundled_plugins.go` 与内核 `PackageContents` / `PreviewPackage` / `ApplyPackage` 事务链路：普通发行启动时对 `system.app-search`、`system.settings`、`system.plugin-manager` 自动安装缺失插件，并在内嵌版本严格高于已安装版本时核对 `.sinan-state/bundled-plugins` 托管基线（无历史基线时按只读包内容与目录列表识别未修改的发行快照）执行安全升级，保留 `.sinan-state` 用户数据与本地修改，临时解包目录支持不可写时回退到插件根目录下的 `.sinan-state/tmp`。不新增平台原生依赖、公共协议、SDK 或商店目录格式变更，不涉及两个独立官方插件仓库联动。见 [ADR 0095](adr/0095-bundled-plugin-auto-upgrade.md)。
+
+本轮验证结果：macOS arm64 通过桌面构建与内置快照生成（`node scripts/desktop.mjs build`）、发布脚本校验（`node --test scripts/release.test.mjs`）、`go vet ./...`、`apps/desktop`（含新增 7 项 `TestBundled*` 跨平台原生/声明式升级与回滚用例）、`plugins/system-plugin-manager`、`internal/buildinfo`、`internal/hostupdate` 及 `internal/kernel`（不含受本机沙箱端口限制的本地 HTTP 夹具用例 `TestSharedLLMCapabilityIsolationAndCancellation`）的无缓存竞态回归；macOS amd64 与 Windows amd64/arm64 通过 `apps/desktop` 和 `internal/kernel` 的静态检查与测试程序交叉编译；Linux amd64/arm64 完成 `internal/kernel`、`plugins/system-plugin-manager` 与 `plugins/system-app-search/cmd` 的无 CGO 静态检查与 `internal/kernel` 测试程序交叉编译（Linux 桌面包需本机 GTK3/CGO，未在 macOS 交叉编译）。Windows/Linux 目标机运行、远端 CI 执行及三端真实桌面升级重启验收均未在本轮执行。

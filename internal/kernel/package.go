@@ -112,6 +112,7 @@ func loadPackage(dir string) (manifest.Manifest, string, error) {
 type PackageContents struct {
 	Fingerprint string   `json:"fingerprint"`
 	Files       []string `json:"files"`
+	Dirs        []string `json:"dirs,omitempty"`
 	Flat        bool     `json:"flat"`
 }
 
@@ -147,6 +148,9 @@ func (m *Manager) PackageContents(id string) (PackageContents, error) {
 		}
 		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
 			contents.Flat = false
+			if entry.Type().IsDir() {
+				contents.Dirs = append(contents.Dirs, filepath.ToSlash(rel))
+			}
 			return nil
 		}
 		contents.Files = append(contents.Files, filepath.ToSlash(rel))
