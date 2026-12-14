@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image/png"
 	"runtime"
+	"syscall"
 	"unsafe"
 
 	ole "github.com/go-ole/go-ole"
@@ -24,6 +25,26 @@ var (
 	selectIconObject = iconGDI32.NewProc("SelectObject")
 	deleteIconObject = iconGDI32.NewProc("DeleteObject")
 	flushIconGDI     = iconGDI32.NewProc("GdiFlush")
+	getGDIObject     = iconGDI32.NewProc("GetObjectW")
+	getDIBits        = iconGDI32.NewProc("GetDIBits")
+)
+
+type gdiBitmap struct {
+	Type       int32
+	Width      int32
+	Height     int32
+	WidthBytes int32
+	Planes     uint16
+	BitsPixel  uint16
+	Bits       uintptr
+}
+
+const (
+	siigbfResizeToFit   = 0x00
+	siigbfBiggerSizeOK  = 0x01
+	siigbfIconOnly      = 0x04
+	gdiDIBRGBColors     = 0
+	maxBitmapDimensions = 2048
 )
 
 type shellIconInfo struct {
@@ -45,6 +66,9 @@ type iconBitmapInfo struct {
 }
 
 func readIcon(path string) string {
+	if isWindowsAppsFolderPath(path) {
+		return readWindowsAppsFolderIcon(path)
+	}
 	file, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return ""
@@ -52,23 +76,120 @@ func readIcon(path string) string {
 	// Shell icon handlers need a COM apartment on a stable background thread.
 	// Query the actual entry (without USEFILEATTRIBUTES), so .lnk custom icons
 	// and target resources are resolved by the Shell rather than by file type.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
-		if e, ok := err.(*ole.OleError); !ok || e.Code() != 1 {
-			return ""
+	var encoded string
+	withWindowsSTA(func() {
+		var info shellIconInfo
+		ok, _, _ := getFileIcon.Call(uintptr(unsafe.Pointer(file)), 0, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0x100) // SHGFI_ICON | SHGFI_LARGEICON
+		runtime.KeepAlive(file)
+		if info.Icon != 0 {
+			defer destroyIcon.Call(info.Icon)
 		}
-	}
-	defer ole.CoUninitialize()
-	var info shellIconInfo
-	ok, _, _ := getFileIcon.Call(uintptr(unsafe.Pointer(file)), 0, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0x100) // SHGFI_ICON | SHGFI_LARGEICON
-	if info.Icon != 0 {
-		defer destroyIcon.Call(info.Icon)
-	}
-	if ok == 0 || info.Icon == 0 {
+		if ok == 0 || info.Icon == 0 {
+			return
+		}
+		encoded = encodeWindowsIcon(info.Icon)
+	})
+	return encoded
+}
+
+func readWindowsAppsFolderIcon(path string) string {
+	if !validWindowsAppsFolderPath(path) {
 		return ""
 	}
-	return encodeWindowsIcon(info.Icon)
+	parsing, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return ""
+	}
+	var encoded string
+	withWindowsSTA(func() {
+		var factory *ole.IUnknown
+		hr, _, _ := winSHCreateItemFromParsing.Call(
+			uintptr(unsafe.Pointer(parsing)),
+			0,
+			uintptr(unsafe.Pointer(&iidIShellItemImageFactory)),
+			uintptr(unsafe.Pointer(&factory)),
+		)
+		runtime.KeepAlive(parsing)
+		if hr != 0 || factory == nil {
+			return
+		}
+		defer factory.Release()
+
+		vtbl := (*winShellItemImageFactoryVtbl)(unsafe.Pointer(factory.RawVTable))
+		// SIZE{64, 64} packs cx in the low 32 bits and cy in the high 32 bits on
+		// little-endian 64-bit Windows ABIs (amd64 and arm64).
+		packedSize := uintptr(applicationIconSize) | (uintptr(applicationIconSize) << 32)
+		var hbitmap uintptr
+		for _, flags := range []uintptr{
+			siigbfResizeToFit | siigbfBiggerSizeOK | siigbfIconOnly,
+			siigbfResizeToFit | siigbfBiggerSizeOK,
+		} {
+			hr, _, _ = syscall.SyscallN(vtbl.GetImage, uintptr(unsafe.Pointer(factory)), packedSize, flags, uintptr(unsafe.Pointer(&hbitmap)))
+			if hr == 0 && hbitmap != 0 {
+				break
+			}
+		}
+		if hbitmap == 0 {
+			return
+		}
+		defer deleteIconObject.Call(hbitmap)
+		encoded = encodeWindowsBitmap(hbitmap)
+	})
+	return encoded
+}
+
+func encodeWindowsBitmap(hbitmap uintptr) string {
+	if hbitmap == 0 {
+		return ""
+	}
+	var bm gdiBitmap
+	if ret, _, _ := getGDIObject.Call(hbitmap, unsafe.Sizeof(bm), uintptr(unsafe.Pointer(&bm))); ret == 0 {
+		return ""
+	}
+	width, height := int(bm.Width), int(bm.Height)
+	if height < 0 {
+		height = -height
+	}
+	if width <= 0 || height <= 0 || width > maxBitmapDimensions || height > maxBitmapDimensions {
+		return ""
+	}
+	dc, _, _ := createIconDC.Call(0)
+	if dc == 0 {
+		return ""
+	}
+	defer deleteIconDC.Call(dc)
+
+	// Request top-down 32-bit BGRA pixels (negative height) without selecting
+	// hbitmap into dc, as required by GetDIBits.
+	info := iconBitmapInfo{
+		Size:     40,
+		Width:    int32(width),
+		Height:   -int32(height),
+		Planes:   1,
+		BitCount: 32,
+	}
+	pixels := make([]byte, width*height*4)
+	lines, _, _ := getDIBits.Call(
+		dc,
+		hbitmap,
+		0,
+		uintptr(height),
+		uintptr(unsafe.Pointer(&pixels[0])),
+		uintptr(unsafe.Pointer(&info)),
+		gdiDIBRGBColors,
+	)
+	if lines == 0 {
+		return ""
+	}
+	img := windowsBitmapPixels(pixels, width, height)
+	if img == nil {
+		return ""
+	}
+	var output bytes.Buffer
+	if png.Encode(&output, img) != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(output.Bytes())
 }
 
 func encodeWindowsIcon(icon uintptr) string {

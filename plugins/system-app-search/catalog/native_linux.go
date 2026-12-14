@@ -4,7 +4,20 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 )
+
+func platformDefaultRoots(getenv func(string) string, homeDir func() (string, error)) []string {
+	return defaultRoots(runtime.GOOS, getenv, homeDir)
+}
+
+func platformShallowRoots(func(string) string) []string { return nil }
+
+func inspectApplicationEntry(string) shortcutInfo { return shortcutInfo{} }
+
+func discoverPlatformApplications(context.Context) []extraApplication { return nil }
+
+func validatePlatformApplication(string) bool { return false }
 
 func readMetadata(path string) (metadata, error) {
 	f, err := os.Open(path)

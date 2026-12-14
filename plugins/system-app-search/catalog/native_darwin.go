@@ -65,8 +65,21 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"runtime"
 	"unsafe"
 )
+
+func platformDefaultRoots(getenv func(string) string, homeDir func() (string, error)) []string {
+	return defaultRoots(runtime.GOOS, getenv, homeDir)
+}
+
+func platformShallowRoots(func(string) string) []string { return nil }
+
+func inspectApplicationEntry(string) shortcutInfo { return shortcutInfo{} }
+
+func discoverPlatformApplications(context.Context) []extraApplication { return nil }
+
+func validatePlatformApplication(string) bool { return false }
 
 func readMetadata(path string) (metadata, error) {
 	value := C.CString(path)

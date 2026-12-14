@@ -36,7 +36,7 @@ Linux 安装 Wails CLI 本身也必须带 `-tags gtk3`，因为 CLI 依赖的系
 | 平台 | 默认索引范围 | 启动机制 | 当前限制 |
 | --- | --- | --- | --- |
 | macOS | 系统与用户 Applications、`/System/Library/CoreServices/Finder.app` | `/usr/bin/open -a` | 保持原有 Bundle 元数据和图标（放行系统 Finder 的 `FNDR` 包类型） |
-| Windows | APPDATA、PROGRAMDATA 下开始菜单 Programs；附加目录 | ShellExecute 打开 `.lnk` / `.exe` | 使用文件名；已接入 Shell 图标提取；打包应用专用枚举及其他快捷方式元数据待补 |
+| Windows | Known Folder（及环境变量回退）下的用户/公共开始菜单、用户/公共桌面顶层可执行项、`shell:AppsFolder`；附加目录 | ShellExecute 打开 `.lnk` / `.exe` / `.appref-ms` / `shell:AppsFolder\<AUMID>` | 已接入 Shell 本地化显示名、`.lnk` 目标解析与去重（跳过 `Startup` / 卸载项 / 非应用文档与死链）、`FOLDERID_AppsFolder` 枚举与 `IShellItemImageFactory` 图标提取；Windows 原生 COM 用例与实机验收待补 |
 | Linux | XDG_DATA_HOME、XDG_DATA_DIRS 的 applications；附加目录 | `gio launch <绝对路径>` | 需要 GIO 和桌面会话；图标待补 |
 
 Linux 解析 `[Desktop Entry]`，支持本地化名称、Hidden、NoDisplay、OnlyShowIn、NotShowIn、TryExec，按根目录优先级用 desktop-file ID 屏蔽低优先级项。`Exec` 参数与字段代码交给 GIO，不交给 shell，也不自行拆分。读取预算为 256 KiB。Linux 显示过滤、本地化和 TryExec 变化沿用现有缓存刷新周期，并非实时系统订阅。

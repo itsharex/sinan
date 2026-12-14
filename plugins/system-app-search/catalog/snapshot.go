@@ -17,12 +17,13 @@ import (
 const maxSnapshotBytes = 8 << 20
 
 type diskApplication struct {
-	ID    string    `json:"id"`
-	Path  string    `json:"path"`
-	Title string    `json:"title"`
-	Names []string  `json:"names"`
-	Stamp string    `json:"stamp"`
-	At    time.Time `json:"at"`
+	ID       string    `json:"id"`
+	Path     string    `json:"path"`
+	Title    string    `json:"title"`
+	Subtitle string    `json:"subtitle,omitempty"`
+	Names    []string  `json:"names"`
+	Stamp    string    `json:"stamp"`
+	At       time.Time `json:"at"`
 }
 type diskSnapshot struct {
 	Version int               `json:"version"`
@@ -45,6 +46,10 @@ func NewWithCache(roots []string, cacheDir string) *Catalog {
 func (c *Catalog) snapshotRoots() []string {
 	roots := make([]string, 0, len(c.roots))
 	for _, root := range c.roots {
+		if root == windowsAppsFolderRoot {
+			roots = append(roots, root)
+			continue
+		}
 		path, err := filepath.Abs(root)
 		if err == nil {
 			roots = append(roots, filepath.Clean(path))
@@ -80,7 +85,7 @@ func (c *Catalog) loadSnapshot() {
 		if _, duplicate := cache[entry.Path]; duplicate {
 			return
 		}
-		app := Application{ID: entry.ID, Path: entry.Path, Title: entry.Title, names: entry.Names, indexedNames: buildIndexedNames(entry.Names)}
+		app := Application{ID: entry.ID, Path: entry.Path, Title: entry.Title, Subtitle: entry.Subtitle, names: entry.Names, indexedNames: buildIndexedNames(entry.Names)}
 		cache[entry.Path] = cachedApplication{app: app, stamp: entry.Stamp, at: entry.At}
 		apps = append(apps, app)
 	}
@@ -90,19 +95,29 @@ func (c *Catalog) loadSnapshot() {
 }
 
 func validDiskApplication(app diskApplication, roots []string) bool {
-	if !filepath.IsAbs(app.Path) || filepath.Clean(app.Path) != app.Path || len(app.Path) > 512 || !supportedApplicationPath(app.Path) || strings.ContainsRune(app.Path, '\x00') || !utf8.ValidString(app.Path) {
-		return false
-	}
 	inside := false
-	for _, root := range roots {
-		rel, err := filepath.Rel(root, app.Path)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			inside = true
-			break
+	if isWindowsAppsFolderPath(app.Path) {
+		if !validWindowsAppsFolderPath(app.Path) {
+			return false
+		}
+		inside = slices.Contains(roots, windowsAppsFolderRoot)
+	} else {
+		if !filepath.IsAbs(app.Path) || filepath.Clean(app.Path) != app.Path || len(app.Path) > 512 || !supportedApplicationPath(app.Path) || strings.ContainsRune(app.Path, '\x00') || !utf8.ValidString(app.Path) {
+			return false
+		}
+		for _, root := range roots {
+			if root == windowsAppsFolderRoot {
+				continue
+			}
+			rel, err := filepath.Rel(root, app.Path)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				inside = true
+				break
+			}
 		}
 	}
 	hash := sha256.Sum256([]byte(app.Path))
-	if !inside || app.ID != hex.EncodeToString(hash[:16]) || app.Title == "" || len(app.Title) > 256 || !utf8.ValidString(app.Title) || len(app.Names) == 0 || len(app.Names) > 16 || app.Stamp == "" || len(app.Stamp) > 8192 || app.At.IsZero() || app.At.After(time.Now().Add(time.Minute)) {
+	if !inside || app.ID != hex.EncodeToString(hash[:16]) || app.Title == "" || len(app.Title) > 256 || !utf8.ValidString(app.Title) || len(app.Subtitle) > 512 || !utf8.ValidString(app.Subtitle) || len(app.Names) == 0 || len(app.Names) > 16 || app.Stamp == "" || len(app.Stamp) > 8192 || app.At.IsZero() || app.At.After(time.Now().Add(time.Minute)) {
 		return false
 	}
 	for _, name := range app.Names {
@@ -121,7 +136,7 @@ func (c *Catalog) saveSnapshot(cache map[string]cachedApplication) {
 	}
 	disk := diskSnapshot{Version: 1, Roots: c.snapshotRoots(), Apps: make([]diskApplication, 0, len(cache))}
 	for _, entry := range cache {
-		disk.Apps = append(disk.Apps, diskApplication{ID: entry.app.ID, Path: entry.app.Path, Title: entry.app.Title, Names: entry.app.names, Stamp: entry.stamp, At: entry.at})
+		disk.Apps = append(disk.Apps, diskApplication{ID: entry.app.ID, Path: entry.app.Path, Title: entry.app.Title, Subtitle: entry.app.Subtitle, Names: entry.app.names, Stamp: entry.stamp, At: entry.at})
 	}
 	sort.Slice(disk.Apps, func(i, j int) bool { return disk.Apps[i].Path < disk.Apps[j].Path })
 	data, err := json.Marshal(disk)

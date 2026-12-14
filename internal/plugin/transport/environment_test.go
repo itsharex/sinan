@@ -22,7 +22,7 @@ func TestPlatformEnvironmentAllowlist(t *testing.T) {
 		if !found["LANG"] {
 			t.Fatal("missing locale")
 		}
-		if platform == "windows" && (!found["APPDATA"] || !found["PROGRAMDATA"] || found["DISPLAY"]) {
+		if platform == "windows" && (!found["APPDATA"] || !found["PROGRAMDATA"] || !found["USERPROFILE"] || !found["PUBLIC"] || found["DISPLAY"]) {
 			t.Fatal("wrong Windows environment")
 		}
 		if platform == "linux" && (!found["DISPLAY"] || !found["DBUS_SESSION_BUS_ADDRESS"] || found["APPDATA"]) {
