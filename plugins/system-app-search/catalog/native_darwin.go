@@ -12,7 +12,9 @@ static char *sinanBundleMetadata(const char *path) {
     @autoreleasepool {
         NSBundle *bundle = [NSBundle bundleWithPath:[NSString stringWithUTF8String:path]];
         NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[[NSString stringWithUTF8String:path] stringByAppendingPathComponent:@"Contents/Info.plist"]];
-        if (!info || ![info[@"CFBundlePackageType"] isEqual:@"APPL"]) return NULL;
+        NSString *packageType = info[@"CFBundlePackageType"];
+        BOOL isFinder = [packageType isEqual:@"FNDR"] && [info[@"CFBundleIdentifier"] isEqual:@"com.apple.finder"];
+        if (!info || (![packageType isEqual:@"APPL"] && !isFinder)) return NULL;
         NSArray *languages = [[NSUserDefaults standardUserDefaults] objectForKey:@"AppleLanguages"];
         NSArray *preferred = [NSBundle preferredLocalizationsFromArray:bundle.localizations forPreferences:languages];
         NSString *localization = preferred.firstObject;

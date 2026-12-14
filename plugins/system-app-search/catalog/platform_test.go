@@ -25,10 +25,20 @@ func TestPlatformRoots(t *testing.T) {
 	if len(windows) != 2 || windows[0] != filepath.Join(data, "Microsoft", "Windows", "Start Menu", "Programs") {
 		t.Fatal(windows)
 	}
-	// XDG uses POSIX absolute paths and colon separators; Windows drive letters
-	// intentionally cannot stand in for a native Linux filesystem in this test.
+	// XDG and macOS default roots use POSIX absolute paths.
 	if runtime.GOOS == "windows" {
 		return
+	}
+	darwin := defaultRoots("darwin", getenv, homeDir)
+	wantDarwin := []string{
+		"/Applications",
+		"/System/Applications",
+		"/System/Library/CoreServices/Applications",
+		"/System/Library/CoreServices/Finder.app",
+		filepath.Join(home, "Applications"),
+	}
+	if !reflect.DeepEqual(darwin, wantDarwin) {
+		t.Fatal(darwin)
 	}
 	linux := defaultRoots("linux", getenv, homeDir)
 	if !reflect.DeepEqual(linux, []string{filepath.Join(data, "applications"), filepath.Join(common, "applications"), filepath.Join(data, "applications")}) {

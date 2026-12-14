@@ -35,7 +35,7 @@ Linux 安装 Wails CLI 本身也必须带 `-tags gtk3`，因为 CLI 依赖的系
 
 | 平台 | 默认索引范围 | 启动机制 | 当前限制 |
 | --- | --- | --- | --- |
-| macOS | 系统与用户 Applications | `/usr/bin/open -a` | 保持原有 Bundle 元数据和图标 |
+| macOS | 系统与用户 Applications、`/System/Library/CoreServices/Finder.app` | `/usr/bin/open -a` | 保持原有 Bundle 元数据和图标（放行系统 Finder 的 `FNDR` 包类型） |
 | Windows | APPDATA、PROGRAMDATA 下开始菜单 Programs；附加目录 | ShellExecute 打开 `.lnk` / `.exe` | 使用文件名；已接入 Shell 图标提取；打包应用专用枚举及其他快捷方式元数据待补 |
 | Linux | XDG_DATA_HOME、XDG_DATA_DIRS 的 applications；附加目录 | `gio launch <绝对路径>` | 需要 GIO 和桌面会话；图标待补 |
 

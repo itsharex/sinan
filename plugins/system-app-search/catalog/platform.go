@@ -11,7 +11,12 @@ func defaultRoots(platform string, getenv func(string) string, homeDir func() (s
 	var roots []string
 	switch platform {
 	case "darwin":
-		roots = []string{"/Applications", "/System/Applications", "/System/Library/CoreServices/Applications"}
+		roots = []string{
+			"/Applications",
+			"/System/Applications",
+			"/System/Library/CoreServices/Applications",
+			"/System/Library/CoreServices/Finder.app",
+		}
 		if home != "" {
 			roots = append(roots, filepath.Join(home, "Applications"))
 		}

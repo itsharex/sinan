@@ -1,7 +1,7 @@
 {
   "id": "system.app-search",
   "name": "应用检索",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "apiVersion": "1",
   "icon": "icon.svg",
   "runtime": {
