@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildWindowsInstaller, releaseVersion, windowsNumericVersion } from './release.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,6 +44,36 @@ function frontend() {
   bindings();
   npm(['--prefix', 'apps/desktop/frontend', 'run', 'build']);
 }
+export const appDisplayName = '司南';
+export const darwinLocalizations = ['zh-Hans', 'en'];
+export function darwinInfoPlistStrings() {
+  return `"CFBundleDisplayName" = "${appDisplayName}";\n"CFBundleName" = "${appDisplayName}";\n`;
+}
+export function writeDarwinLocalizations(resourcesDir) {
+  const strings = darwinInfoPlistStrings();
+  for (const locale of darwinLocalizations) {
+    const dir = join(resourcesDir, `${locale}.lproj`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'InfoPlist.strings'), strings, 'utf8');
+  }
+}
+export function windowsVersionInfo(version) {
+  const numeric = windowsNumericVersion(version);
+  const strings = {
+    ProductName: appDisplayName,
+    ProductVersion: version,
+    FileDescription: appDisplayName,
+    OriginalFilename: 'sinan.exe',
+    CompanyName: appDisplayName,
+  };
+  return {
+    fixed: { file_version: numeric, product_version: numeric },
+    info: {
+      '0804': strings,
+      '0409': strings,
+    },
+  };
+}
 function withWindowsDesktopResources(version, action) {
   if (platform !== 'win32') return action();
   const goArch = process.arch === 'x64' ? 'amd64' : process.arch;
@@ -55,18 +85,7 @@ function withWindowsDesktopResources(version, action) {
     const manifestPath = join(work, 'sinan.exe.manifest');
     const infoPath = join(work, 'info.json');
     writeFileSync(manifestPath, manifestTemplate.replace('__SINAN_VERSION__', numeric));
-    writeFileSync(infoPath, JSON.stringify({
-      fixed: { file_version: numeric, product_version: numeric },
-      info: {
-        '0409': {
-          ProductName: 'Sinan',
-          ProductVersion: version,
-          FileDescription: 'Sinan Desktop',
-          OriginalFilename: 'sinan.exe',
-          CompanyName: 'Sinan',
-        },
-      },
-    }));
+    writeFileSync(infoPath, JSON.stringify(windowsVersionInfo(version)));
     run('wails3', [
       'generate', 'syso',
       '-arch', goArch,
@@ -149,6 +168,7 @@ function packageDesktop() {
     }
     writeFileSync(join(contents, 'Info.plist'), plist);
     cpSync(join(root, 'apps/desktop/assets/AppIcon.icns'), join(contents, 'Resources/AppIcon.icns'));
+    writeDarwinLocalizations(join(contents, 'Resources'));
   } else {
     // Portable build directory only; OS installers and dependency bundling are pending.
     const destination = join(root, 'bin', `Sinan-${platform}-${process.arch}`);
@@ -197,11 +217,13 @@ const tasks = {
     run('go', ['test', ...tags, '-race', '-p', '1', './...'], { SINAN_NATIVE_UI_TEST: '0' });
   },
 };
-try {
-  const task = tasks[process.argv[2]];
-  if (!Object.hasOwn(tasks, process.argv[2])) throw new Error(`用法：node scripts/desktop.mjs ${Object.keys(tasks).join('|')}`);
-  task();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const task = tasks[process.argv[2]];
+    if (!Object.hasOwn(tasks, process.argv[2])) throw new Error(`用法：node scripts/desktop.mjs ${Object.keys(tasks).join('|')}`);
+    task();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

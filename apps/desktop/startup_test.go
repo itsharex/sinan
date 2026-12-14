@@ -67,7 +67,7 @@ func TestDesktopWailsAutostartOptionsAndLegacyRegistration(t *testing.T) {
 	if err != nil || !state.AutoStart || r.enables != 1 {
 		t.Fatalf("enable: %+v %v", state, err)
 	}
-	if r.options.Identifier != autostartIdentifier || len(r.options.Arguments) != 0 {
+	if r.options.Identifier != "com.sinan.desktop" || len(r.options.Arguments) != 0 {
 		t.Fatal("unexpected autostart identity or startup arguments")
 	}
 	if _, err = h.SaveAutoStart(true); err != nil || r.enables != 1 {

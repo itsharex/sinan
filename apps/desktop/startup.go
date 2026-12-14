@@ -14,7 +14,7 @@ type autostartService interface {
 	Disable() error
 }
 
-const autostartIdentifier = "dev.sinan.desktop"
+const autostartIdentifier = "com.sinan.desktop"
 
 func autostartError(err error, fallback string) string {
 	if errors.Is(err, application.ErrAutostartNotSupported) {

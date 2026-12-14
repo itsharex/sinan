@@ -118,9 +118,9 @@ func run() error {
 	if *uiProbe {
 		appURL = "/?isolation=1"
 	}
-	name := "Sinan"
+	name := "司南"
 	if *acceptance {
-		name = "Sinan Acceptance"
+		name = "司南 临时验收"
 	}
 	windowsOptions := application.WindowsOptions{WndProcInterceptor: newWindowsWndProcInterceptor(host)}
 	if *webviewDataDir != "" {
