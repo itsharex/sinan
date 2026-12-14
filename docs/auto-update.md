@@ -10,7 +10,7 @@
 
 - 必须使用包含 `sinan-updater` 和有效 `release.json` 的完整发行包。`RELEASE_TAG` 在构建时写入可执行文件身份，必须与包元数据一致。开发构建及 `-plugins` 实例不参与自动更新。
 - 当前只检查 `zhyipeng/sinan` 的 latest 稳定发行，不接收预发布渠道，不降级。预发布版运行时可升级到版本号更高的稳定版。
-- macOS 应先将 `.app` 移到可写的应用目录；Windows/Linux 应先完整解压便携目录。安装目录的父目录必须可写，不自动请求管理员权限。系统库和 WebView 运行依赖仍由系统提供。
+- macOS 应先将 `.app` 移到可写的应用目录；Windows 用户级安装版默认位于 `%LOCALAPPDATA%\Programs\Sinan\app`（外层卸载器不参与目录替换，更新成功后自动同步系统「已安装的应用」中的 `DisplayVersion`，见 [ADR 0096](adr/0096-windows-per-user-installer.md)）；Linux 应先完整解压便携目录。安装目录的父目录必须可写，不自动请求管理员权限。系统库和 WebView 运行依赖仍由系统提供。
 - 首个包含更新功能的发行版须手动安装一次。旧版本缺少更新助手时不会被自动改造。
 - 使用官方 GitHub HTTPS 和已限定的发行下载域名，不使用插件中心的镜像配置，不需要个人访问令牌。GitHub API 限额或网络失败时可稍后手动重试。
 

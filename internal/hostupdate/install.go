@@ -215,7 +215,11 @@ func ConfirmStartup(session, version, executable string) error {
 	if err != nil || target != p.Target {
 		return errors.New("更新健康检查路径不符")
 	}
-	return os.WriteFile(filepath.Join(dir, "healthy"), []byte(version), 0600)
+	if err := os.WriteFile(filepath.Join(dir, "healthy"), []byte(version), 0600); err != nil {
+		return err
+	}
+	SyncInstalledVersion(target, version)
+	return nil
 }
 func renameRetry(source, target string) error {
 	var err error

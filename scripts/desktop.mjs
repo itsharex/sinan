@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Native, shell-free entry point shared by Make, PowerShell and CI.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseVersion } from './release.mjs';
+import { buildWindowsInstaller, releaseVersion, windowsNumericVersion } from './release.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const platform = process.platform;
@@ -43,6 +44,43 @@ function frontend() {
   bindings();
   npm(['--prefix', 'apps/desktop/frontend', 'run', 'build']);
 }
+function withWindowsDesktopResources(version, action) {
+  if (platform !== 'win32') return action();
+  const goArch = process.arch === 'x64' ? 'amd64' : process.arch;
+  const numeric = windowsNumericVersion(version);
+  const sysoPath = join(root, 'apps/desktop', `rsrc_windows_${goArch}.syso`);
+  const work = mkdtempSync(join(tmpdir(), 'sinan-winres-'));
+  try {
+    const manifestTemplate = readFileSync(join(root, 'build/windows/sinan.exe.manifest'), 'utf8');
+    const manifestPath = join(work, 'sinan.exe.manifest');
+    const infoPath = join(work, 'info.json');
+    writeFileSync(manifestPath, manifestTemplate.replace('__SINAN_VERSION__', numeric));
+    writeFileSync(infoPath, JSON.stringify({
+      fixed: { file_version: numeric, product_version: numeric },
+      info: {
+        '0409': {
+          ProductName: 'Sinan',
+          ProductVersion: version,
+          FileDescription: 'Sinan Desktop',
+          OriginalFilename: 'sinan.exe',
+          CompanyName: 'Sinan',
+        },
+      },
+    }));
+    run('wails3', [
+      'generate', 'syso',
+      '-arch', goArch,
+      '-icon', join(root, 'apps/desktop/assets/AppIcon.ico'),
+      '-manifest', manifestPath,
+      '-info', infoPath,
+      '-out', sysoPath,
+    ]);
+    return action();
+  } finally {
+    rmSync(sysoPath, { force: true });
+    rmSync(work, { recursive: true, force: true });
+  }
+}
 function build() {
   frontend();
   bundlePlugins();
@@ -51,7 +89,9 @@ function build() {
   for (const [name, source] of [['sinan', 'desktop'], ['sinanctl', 'cli'], ['sinan-ui-host', 'ui-host'], ['sinan-updater', 'updater']]) {
     const ldflags = [`-X=sinan/internal/buildinfo.Version=${version}`];
     if (platform === 'win32' && (name === 'sinan' || name === 'sinan-updater')) ldflags.push('-H=windowsgui');
-    run('go', ['build', ...tags, '-ldflags', ldflags.join(' '), '-o', binary(name), `./apps/${source}`]);
+    const compile = () => run('go', ['build', ...tags, '-ldflags', ldflags.join(' '), '-o', binary(name), `./apps/${source}`]);
+    if (name === 'sinan') withWindowsDesktopResources(version, compile);
+    else compile();
   }
 }
 function bundlePlugins() {
@@ -131,6 +171,15 @@ const tasks = {
   build,
   prepare,
   package: packageDesktop,
+  installer() {
+    if (platform !== 'win32') throw new Error('installer 任务仅支持在 Windows 上执行');
+    const version = process.env.RELEASE_TAG
+      ? releaseVersion(process.env.RELEASE_TAG)
+      : JSON.parse(readFileSync(join(root, 'apps/desktop/frontend/package.json'), 'utf8')).version;
+    packageDesktop();
+    const sourceDir = join(root, 'bin', `Sinan-${platform}-${process.arch}`);
+    buildWindowsInstaller(version, process.arch, sourceDir, join(root, 'dist/release'));
+  },
   run() { build(); run(binary('sinan')); },
   dev() {
     build();

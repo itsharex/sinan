@@ -13,3 +13,4 @@ sinan-official-plugins
 sinan-plugin-registry
 /apps/desktop/bundled/*
 !/apps/desktop/bundled/README.txt
+/apps/desktop/rsrc_windows_*.syso

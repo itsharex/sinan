@@ -529,3 +529,7 @@ macOS arm64 已构建并完成模拟 Host API 的无界面识别与回收验证�
 ### 内置插件受控自动升级
 
 普通发行启动现通过 `syncBundledPlugins` 对 `system.app-search`、`system.settings` 和 `system.plugin-manager` 执行缺失安装与受控版本升级：仅在宿主内嵌版本严格高于已安装版本时，核对宿主记录在 `.sinan-state/bundled-plugins` 的托管基线指纹（无历史基线时按只读包内容与目录形态识别未修改的发行快照），再复用内核 `PreviewPackage` / `ApplyPackage` 事务升级并保留 `.sinan-state` 中的配置、缓存与数据；升级原生插件失败自动回滚。开发链接、本地修改与损坏目录保持原样并记录诊断提示，历史非扁平 `system.plugin-manager` 及退役 `system.plugin-store` 继续由 `pluginmanager.Migrate` 处理。业务仍留在插件层，不改变公共协议、SDK 或权限边界，见 [ADR 0095](adr/0095-bundled-plugin-auto-upgrade.md)。
+
+### Windows 用户级安装包与自动更新衔接
+
+Windows amd64/arm64 发行新增基于 Inno Setup 6.3+ 的用户级安装程序（`Sinan-<版本>-windows-<架构>-setup.exe`），默认安装至 `%LOCALAPPDATA%\Programs\Sinan` 并将纯净应用目录置于 `app\` 子目录，使外层卸载器与 `hostupdate` 整目录原子替换互不干扰；新版启动确认健康后同步刷新 `HKCU` 卸载项 `DisplayVersion`。面向 Windows 用户仅展示安装程序，原有 `.zip` 仅作为应用内自动更新资产保留。默认实例通过具名互斥量配合安装/卸载进程检测，安装前检测 WebView2 Runtime 119+ 并在缺失时引导跳转微软官方页面；Windows 构建同步嵌入图标、版本信息与 `PerMonitorV2` 清单。不改变插件协议、SDK 或权限边界，当前仍无 Authenticode 签名，见 [ADR 0096](adr/0096-windows-per-user-installer.md)。

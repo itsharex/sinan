@@ -93,6 +93,8 @@ func run() error {
 	}
 	migrationNotice := ""
 	if useBundledPlugins {
+		releaseMutex := acquireInstallerMutex()
+		defer releaseMutex()
 		if err := syncBundledPlugins(manager); err != nil {
 			migrationNotice = err.Error()
 		}

@@ -19,17 +19,17 @@ git push origin v0.1.0
 
 ## 平台与产物
 
-| 平台 | 架构 | 原生 runner | Release 归档 |
+| 平台 | 架构 | 原生 runner | Release 归档 / 安装包 |
 | --- | --- | --- | --- |
 | macOS | arm64 / amd64 | macos-15 / macos-15-intel | `Sinan-<版本>-macos-<架构>.tar.gz` |
-| Windows | amd64 / arm64 | windows-2022 / windows-11-arm | `Sinan-<版本>-windows-<架构>.zip` |
+| Windows | amd64 / arm64 | windows-2022 / windows-11-arm | 面向用户：`Sinan-<版本>-windows-<架构>-setup.exe`；自动更新资产：`Sinan-<版本>-windows-<架构>.zip` |
 | Linux | amd64 / arm64 | ubuntu-24.04 / ubuntu-24.04-arm | `Sinan-<版本>-linux-<架构>.tar.gz` |
 
 runner 平台和架构必须与归档目标一致，不能用交叉编译冒充原生验证。macOS/Linux 执行当前全量无界面回归；Windows 继续采用已迁移的平台、原生 COM 边界、首次安装及前端测试，历史 POSIX 夹具尚未全部迁移。
 
 macOS 解压后将 `Sinan.app` 移至 Applications。应用包含桌面入口、CLI、原生 UI helper；归档前执行 ad-hoc 签名及验证，但没有 Developer ID 签名、公证或 DMG 安装器，Gatekeeper 可能阻止打开。
 
-Windows 解压整个目录后运行 `sinan.exe`，需要已安装 WebView2 Runtime 119+。无安装器、Authenticode 签名或自动桌面注册。
+Windows 面向用户提供 Inno Setup 6 用户级安装程序 `Sinan-<版本>-windows-<架构>-setup.exe`（默认装入 `%LOCALAPPDATA%\Programs\Sinan`，应用文件位于 `app\` 子目录，无需管理员权限），安装前检测 WebView2 Runtime 119+ 并在缺失时引导跳转微软官方下载页。附件中的 Windows `.zip` 仅作为应用内自动更新资产保留，不作为普通用户下载入口。当前仍无 Authenticode 签名，首次运行可能出现 SmartScreen 提示，详见 [ADR 0096](adr/0096-windows-per-user-installer.md)。
 
 Linux 解压整个目录后运行 `sinan`，以 Ubuntu 24.04 为基线，运行依赖为 GTK3、WebKitGTK 4.1（引擎至少 2.40）、GIO；例如 `sudo apt-get install libgtk-3-0t64 libwebkit2gtk-4.1-0 libglib2.0-bin`。可选 X11 自动粘贴需 xdotool；Wayland 不支持该自动输入。无 AppImage/deb/rpm，不打包系统库。
 
