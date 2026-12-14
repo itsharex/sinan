@@ -216,3 +216,109 @@ func TestHostHistoryReordersEquivalentMatches(t *testing.T) {
 		t.Fatal("host history did not break relevance tie")
 	}
 }
+
+func TestCoalesceWindowCombinesFastProvidersIntoSingleUpdate(t *testing.T) {
+	closed := make(chan struct{})
+	close(closed)
+	f := &fakeBackend{slow: closed}
+	c := Coordinator{Backend: f, CoalesceWindow: 40 * time.Millisecond}
+	var updates []Update
+	c.Query(context.Background(), "fast", "query", func(u Update) { updates = append(updates, u) })
+	if len(updates) != 1 || !updates[0].Done || len(updates[0].Items) != 2 {
+		t.Fatalf("expected single coalesced final update, got %+v", updates)
+	}
+}
+
+func TestCoalesceWindowEmitsPartialResultsWhenProviderIsSlow(t *testing.T) {
+	f := &fakeBackend{slow: make(chan struct{}), started: make(chan string, 2)}
+	c := Coordinator{Backend: f, CoalesceWindow: 25 * time.Millisecond}
+	updates := make(chan Update, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Query(context.Background(), "partial", "query", func(u Update) { updates <- u })
+	}()
+	<-f.started
+	<-f.started
+	select {
+	case first := <-updates:
+		if first.Done || first.Pending != 1 || len(first.Items) != 1 || first.Items[0].PluginID != "example.fast" {
+			t.Fatalf("unexpected coalesced partial update: %+v", first)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for coalesced partial update")
+	}
+	close(f.slow)
+	<-done
+	select {
+	case final := <-updates:
+		if !final.Done || final.Pending != 0 || len(final.Items) != 2 {
+			t.Fatalf("unexpected final update: %+v", final)
+		}
+	default:
+		t.Fatal("missing final update after slow provider completed")
+	}
+}
+
+func TestCoalesceWindowCancellationEmitsNothing(t *testing.T) {
+	f := &fakeBackend{slow: make(chan struct{}), started: make(chan string, 2)}
+	c := Coordinator{Backend: f, CoalesceWindow: 80 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	updates := make(chan Update, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Query(ctx, "cancel", "query", func(u Update) { updates <- u })
+	}()
+	<-f.started
+	<-f.started
+	cancel()
+	close(f.slow)
+	<-done
+	if len(updates) != 0 {
+		t.Fatalf("cancelled coalesced query emitted %d updates", len(updates))
+	}
+}
+
+type lightweightBackend struct {
+	fakeBackend
+	fullSnapshots int
+	lightCalls    int
+	availCalls    int
+}
+
+func (b *lightweightBackend) Snapshot() kernel.Snapshot {
+	b.mu.Lock()
+	b.fullSnapshots++
+	b.mu.Unlock()
+	return b.fakeBackend.Snapshot()
+}
+
+func (b *lightweightBackend) SearchSnapshot() []kernel.PluginInfo {
+	b.mu.Lock()
+	b.lightCalls++
+	b.mu.Unlock()
+	return b.fakeBackend.Snapshot().Plugins
+}
+
+func (b *lightweightBackend) AvailablePlugins() map[string]bool {
+	b.mu.Lock()
+	b.availCalls++
+	b.mu.Unlock()
+	return map[string]bool{"example.fast": true, "example.slow": true}
+}
+
+func TestCoordinatorPrefersLightweightSearchSnapshotAndAvailability(t *testing.T) {
+	closed := make(chan struct{})
+	close(closed)
+	b := &lightweightBackend{fakeBackend: fakeBackend{slow: closed}}
+	c := Coordinator{Backend: b, CoalesceWindow: 40 * time.Millisecond}
+	var final Update
+	c.Query(context.Background(), "light", "query", func(u Update) { final = u })
+	if !final.Done || len(final.Items) != 2 {
+		t.Fatalf("unexpected result: %+v", final)
+	}
+	if b.fullSnapshots != 0 || b.lightCalls == 0 || b.availCalls == 0 {
+		t.Fatalf("expected lightweight hooks only, full=%d light=%d avail=%d", b.fullSnapshots, b.lightCalls, b.availCalls)
+	}
+}

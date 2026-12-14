@@ -117,7 +117,7 @@ func (h *HostService) LauncherStatus() string {
 // out-of-order Wails invocations before they can supersede a newer query.
 func queryID(sequence uint64) string { return strconv.FormatUint(sequence, 10) }
 func (h *HostService) searchCoordinator() search.Coordinator {
-	return search.Coordinator{Backend: h.manager, MatchTrustedText: pluginmanager.MatchLocalArchive}
+	return search.Coordinator{Backend: h.manager, MatchTrustedText: pluginmanager.MatchLocalArchive, CoalesceWindow: search.DefaultCoalesceWindow}
 }
 func (h *HostService) StartSearch(ctx context.Context, sequence uint64, query string) {
 	h.startQuery(ctx, sequence, nil, func(ctx context.Context, emit func(search.Update)) {

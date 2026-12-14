@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"sinan/internal/plugin/icon"
 	"sinan/internal/plugin/manifest"
 )
 
@@ -189,7 +190,7 @@ func (m *Manager) applyPackage(source string, trustNative bool, expected string,
 }
 func (m *Manager) packageInstance(mf manifest.Manifest, digest, dir string) *plugin {
 	development := dir != filepath.Join(m.root, mf.ID)
-	return &plugin{manager: m, development: development, nativeTrusted: developmentApproved(m.root, mf.ID, dir), disabled: m.enablementErr != nil || m.disabled[mf.ID], manifest: mf, fingerprint: digest, dir: dir, state: "installed", settings: settingsValues(mf, m.settings.Get(mf.ID).Values)}
+	return &plugin{manager: m, development: development, nativeTrusted: developmentApproved(m.root, mf.ID, dir), disabled: m.enablementErr != nil || m.disabled[mf.ID], manifest: mf, fingerprint: digest, dir: dir, state: "installed", settings: settingsValues(mf, m.settings.Get(mf.ID).Values), icon: icon.Load(dir, mf.Icon), iconLoaded: true}
 }
 func (m *Manager) publishReplacement(p *plugin) {
 	m.mu.Lock()

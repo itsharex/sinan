@@ -80,7 +80,7 @@ func (c *Catalog) loadSnapshot() {
 		if _, duplicate := cache[entry.Path]; duplicate {
 			return
 		}
-		app := Application{ID: entry.ID, Path: entry.Path, Title: entry.Title, names: entry.Names}
+		app := Application{ID: entry.ID, Path: entry.Path, Title: entry.Title, names: entry.Names, indexedNames: buildIndexedNames(entry.Names)}
 		cache[entry.Path] = cachedApplication{app: app, stamp: entry.Stamp, at: entry.At}
 		apps = append(apps, app)
 	}

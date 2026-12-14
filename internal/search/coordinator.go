@@ -4,6 +4,7 @@ package search
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"image/png"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"sinan/internal/inputmatch"
@@ -47,13 +49,46 @@ type Update struct {
 	Done     bool     `json:"done"`
 }
 
+// DefaultCoalesceWindow bounds how long the coordinator waits before emitting
+// an incomplete first frame when dynamic providers are active. Fast local
+// providers finish inside this window and publish as a single final update.
+const DefaultCoalesceWindow = 35 * time.Millisecond
+
 type Coordinator struct {
 	Backend Backend
 	// MatchTrustedText is supplied by the host for bundled components.
 	MatchTrustedText func(kernel.PluginInfo, string) (Item, bool)
+	// CoalesceWindow delays the first emission when dynamic providers are active.
+	// Zero disables coalescing and emits static results immediately.
+	CoalesceWindow time.Duration
 }
 type usageRanker interface {
 	UsageBoost(pluginID, commandID, input string) float64
+}
+type searchSnapshotter interface {
+	SearchSnapshot() []kernel.PluginInfo
+}
+type availabilityChecker interface {
+	AvailablePlugins() map[string]bool
+}
+
+func (c *Coordinator) plugins() []kernel.PluginInfo {
+	if fast, ok := c.Backend.(searchSnapshotter); ok {
+		return fast.SearchSnapshot()
+	}
+	return c.Backend.Snapshot().Plugins
+}
+
+func (c *Coordinator) availablePlugins() map[string]bool {
+	if fast, ok := c.Backend.(availabilityChecker); ok {
+		return fast.AvailablePlugins()
+	}
+	plugins := c.Backend.Snapshot().Plugins
+	available := make(map[string]bool, len(plugins))
+	for _, plugin := range plugins {
+		available[plugin.ID] = !plugin.Disabled
+	}
+	return available
 }
 
 var itemID = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
@@ -75,10 +110,10 @@ func (c *Coordinator) Query(ctx context.Context, queryID, query string, emit fun
 		return
 	}
 	matcher := inputmatch.NewQuery(rawInput)
-	snapshot := c.Backend.Snapshot()
+	plugins := c.plugins()
 	results := map[string]Item{}
 	providers := []provider{}
-	for _, plugin := range snapshot.Plugins {
+	for _, plugin := range plugins {
 		if ctx.Err() != nil {
 			return
 		}
@@ -133,15 +168,15 @@ func (c *Coordinator) Query(ctx context.Context, queryID, query string, emit fun
 	var mu sync.Mutex
 	pending := len(providers)
 	failures := []string{}
-	publish := func() {
+	flushed := false
+	publish := func(available map[string]bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		items := make([]Item, 0, len(results))
-		available := map[string]bool{}
-		for _, plugin := range c.Backend.Snapshot().Plugins {
-			available[plugin.ID] = !plugin.Disabled
+		if available == nil {
+			available = c.availablePlugins()
 		}
+		items := make([]Item, 0, len(results))
 		for _, item := range results {
 			if !available[item.PluginID] {
 				continue
@@ -165,7 +200,14 @@ func (c *Coordinator) Query(ctx context.Context, queryID, query string, emit fun
 		}
 		emit(Update{QueryID: queryID, Items: items, Pending: pending, Failures: append([]string{}, failures...), Done: pending == 0})
 	}
-	publish()
+	if len(providers) == 0 {
+		publish(nil)
+		return
+	}
+	if c.CoalesceWindow <= 0 {
+		flushed = true
+		publish(nil)
+	}
 	var wg sync.WaitGroup
 	for _, p := range providers {
 		wg.Go(func() {
@@ -176,20 +218,20 @@ func (c *Coordinator) Query(ctx context.Context, queryID, query string, emit fun
 			if ctx.Err() != nil {
 				return
 			}
-			available := false
-			for _, current := range c.Backend.Snapshot().Plugins {
-				if current.ID == p.plugin.ID && !current.Disabled {
-					available = true
-					break
+			available := c.availablePlugins()
+			if !available[p.plugin.ID] {
+				if flushed || pending == 0 {
+					flushed = true
+					publish(available)
 				}
-			}
-			if !available {
-				publish()
 				return
 			}
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s/%s 查询失败", p.plugin.ID, p.id))
-				publish()
+				if flushed || pending == 0 {
+					flushed = true
+					publish(available)
+				}
 				return
 			}
 			allowed := map[string]bool{}
@@ -208,11 +250,48 @@ func (c *Coordinator) Query(ctx context.Context, queryID, query string, emit fun
 				key := p.plugin.ID + "/" + p.id + "/" + item.ID
 				results[key] = Item{Icon: validatedIcon(item.Icon), Key: key, PluginID: p.plugin.ID, ProviderID: p.id, CommandID: item.CommandID, Input: item.Input, Title: item.Title, Subtitle: item.Subtitle, Kind: p.plugin.Kind, Score: max(0, min(.8, item.Score))}
 			}
-			publish()
+			if flushed || pending == 0 {
+				flushed = true
+				publish(available)
+			}
 		})
 	}
-	wg.Wait()
+	if c.CoalesceWindow <= 0 {
+		wg.Wait()
+		return
+	}
+	allDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(allDone)
+	}()
+	timer := time.NewTimer(c.CoalesceWindow)
+	defer timer.Stop()
+	select {
+	case <-allDone:
+		mu.Lock()
+		if !flushed {
+			flushed = true
+			publish(nil)
+		}
+		mu.Unlock()
+	case <-ctx.Done():
+		<-allDone
+	case <-timer.C:
+		mu.Lock()
+		if !flushed {
+			flushed = true
+			publish(nil)
+		}
+		mu.Unlock()
+		<-allDone
+	}
 }
+
+var iconValidationCache = struct {
+	sync.Mutex
+	values map[[32]byte]bool
+}{values: make(map[[32]byte]bool)}
 
 // Icons cannot make network requests or load arbitrary plugin/host resources.
 func validatedIcon(value string) string {
@@ -220,12 +299,29 @@ func validatedIcon(value string) string {
 	if !strings.HasPrefix(value, prefix) || len(value) > 24<<10 {
 		return ""
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, prefix))
-	if err != nil {
+	digest := sha256.Sum256([]byte(value))
+	iconValidationCache.Lock()
+	valid, ok := iconValidationCache.values[digest]
+	iconValidationCache.Unlock()
+	if ok {
+		if valid {
+			return value
+		}
 		return ""
 	}
-	config, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 128 || config.Height > 128 {
+	valid = false
+	if data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, prefix)); err == nil {
+		if config, err := png.DecodeConfig(bytes.NewReader(data)); err == nil && config.Width >= 1 && config.Height >= 1 && config.Width <= 128 && config.Height <= 128 {
+			valid = true
+		}
+	}
+	iconValidationCache.Lock()
+	if len(iconValidationCache.values) >= 1024 {
+		clear(iconValidationCache.values)
+	}
+	iconValidationCache.values[digest] = valid
+	iconValidationCache.Unlock()
+	if !valid {
 		return ""
 	}
 	return value
@@ -244,7 +340,7 @@ func (c *Coordinator) QueryPaste(ctx context.Context, queryID, pasteID string, c
 	text, isText := content.Text()
 	matcher := inputmatch.NewQuery(text)
 	remaining := inputmatch.MaxQueryMatchers
-	for _, plugin := range c.Backend.Snapshot().Plugins {
+	for _, plugin := range c.plugins() {
 		if plugin.Disabled {
 			continue
 		}
@@ -290,10 +386,7 @@ func (c *Coordinator) QueryPaste(ctx context.Context, queryID, pasteID string, c
 		}
 		return items[i].Key < items[j].Key
 	})
-	available := map[string]bool{}
-	for _, plugin := range c.Backend.Snapshot().Plugins {
-		available[plugin.ID] = !plugin.Disabled
-	}
+	available := c.availablePlugins()
 	filtered := items[:0]
 	for _, item := range items {
 		if available[item.PluginID] {

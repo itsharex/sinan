@@ -70,6 +70,8 @@ type plugin struct {
 	dir           string
 	state         string
 	process       *transport.Process
+	icon          string
+	iconLoaded    bool
 }
 
 type Manager struct {
@@ -258,7 +260,58 @@ func (p *plugin) info() PluginInfo {
 	if p.development {
 		developmentFingerprint = p.fingerprint
 	}
-	return PluginInfo{ActivationEvents: p.manifest.ActivationEvents, Icon: icon.Load(p.dir, p.manifest.Icon), Development: p.development, DevelopmentFingerprint: developmentFingerprint, NeedsTrust: p.development && p.manifest.Runtime.Kind == "process" && !p.nativeTrusted, Protected: protectedPlugin(p.manifest.ID), UIViews: p.manifest.Contributes.UIViews, Disabled: p.disabled, Changed: p.changed, Settings: p.manifest.Contributes.Settings, ID: p.manifest.ID, Name: p.manifest.Name, Version: p.manifest.Version, Kind: p.manifest.Runtime.Kind, State: state, Commands: p.manifest.Contributes.Commands, SearchProviders: p.manifest.Contributes.SearchProviders}
+	artwork := p.icon
+	if !p.iconLoaded {
+		artwork = icon.Load(p.dir, p.manifest.Icon)
+	}
+	return PluginInfo{ActivationEvents: p.manifest.ActivationEvents, Icon: artwork, Development: p.development, DevelopmentFingerprint: developmentFingerprint, NeedsTrust: p.development && p.manifest.Runtime.Kind == "process" && !p.nativeTrusted, Protected: protectedPlugin(p.manifest.ID), UIViews: p.manifest.Contributes.UIViews, Disabled: p.disabled, Changed: p.changed, Settings: p.manifest.Contributes.Settings, ID: p.manifest.ID, Name: p.manifest.Name, Version: p.manifest.Version, Kind: p.manifest.Runtime.Kind, State: state, Commands: p.manifest.Contributes.Commands, SearchProviders: p.manifest.Contributes.SearchProviders}
+}
+
+// SearchSnapshot returns in-memory plugin metadata needed for search matching
+// without re-reading icon files or hashing dependency directories on disk.
+func (m *Manager) SearchSnapshot() []PluginInfo {
+	m.mu.Lock()
+	entries := make([]*plugin, 0, len(m.plugins))
+	for _, p := range m.plugins {
+		entries = append(entries, p)
+	}
+	m.mu.Unlock()
+	plugins := make([]PluginInfo, 0, len(entries))
+	for _, p := range entries {
+		p.mu.Lock()
+		if !p.removed {
+			plugins = append(plugins, PluginInfo{
+				ID:              p.manifest.ID,
+				Name:            p.manifest.Name,
+				Kind:            p.manifest.Runtime.Kind,
+				Disabled:        p.disabled,
+				Commands:        p.manifest.Contributes.Commands,
+				SearchProviders: p.manifest.Contributes.SearchProviders,
+			})
+		}
+		p.mu.Unlock()
+	}
+	sort.Slice(plugins, func(i, j int) bool { return plugins[i].ID < plugins[j].ID })
+	return plugins
+}
+
+// AvailablePlugins returns the current in-memory enabled status per plugin ID.
+func (m *Manager) AvailablePlugins() map[string]bool {
+	m.mu.Lock()
+	entries := make([]*plugin, 0, len(m.plugins))
+	for _, p := range m.plugins {
+		entries = append(entries, p)
+	}
+	m.mu.Unlock()
+	available := make(map[string]bool, len(entries))
+	for _, p := range entries {
+		p.mu.Lock()
+		if !p.removed {
+			available[p.manifest.ID] = !p.disabled
+		}
+		p.mu.Unlock()
+	}
+	return available
 }
 
 // Install imports a local directory. Native code requires an explicit trust decision.

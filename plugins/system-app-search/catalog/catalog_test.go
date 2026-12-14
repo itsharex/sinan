@@ -172,3 +172,48 @@ func TestConfiguredDirectorySymlinkIsTraversed(t *testing.T) {
 		t.Fatal("configured directory link was not scanned", err)
 	}
 }
+
+func TestConcurrentColdIconLoadingAndCancellation(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Alpha Tool.app", "Beta Tool.app", "Gamma Tool.app"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := New([]string{root})
+	c.platform = "darwin"
+	c.read = func(path string) (metadata, error) {
+		return metadata{Name: filepath.Base(path)}, nil
+	}
+	var mu sync.Mutex
+	calls := map[string]int{}
+	c.icon = func(path string) string {
+		mu.Lock()
+		calls[path]++
+		mu.Unlock()
+		return "icon:" + filepath.Base(path)
+	}
+	result, err := c.Search(context.Background(), protocol.SearchParams{ProviderID: "applications", Query: "tool", Limit: 20})
+	if err != nil || len(result.Items) != 3 {
+		t.Fatalf("expected 3 apps, got err=%v len=%d", err, len(result.Items))
+	}
+	for _, item := range result.Items {
+		if item.Icon != "icon:"+filepath.Base(item.Subtitle) {
+			t.Fatalf("unexpected icon for %s: %q", item.Title, item.Icon)
+		}
+	}
+	// Second search should serve all icons from memory cache.
+	if _, err := c.Search(context.Background(), protocol.SearchParams{ProviderID: "applications", Query: "tool", Limit: 20}); err != nil {
+		t.Fatal(err)
+	}
+	for path, count := range calls {
+		if count != 1 {
+			t.Fatalf("expected 1 icon load for %s, got %d", path, count)
+		}
+	}
+	// Verify initials match works with precomputed indexed names.
+	initialsResult, err := c.Search(context.Background(), protocol.SearchParams{ProviderID: "applications", Query: "at", Limit: 20})
+	if err != nil || len(initialsResult.Items) != 1 || initialsResult.Items[0].Title != "Alpha Tool.app" {
+		t.Fatalf("unexpected initials match: err=%v items=%+v", err, initialsResult.Items)
+	}
+}

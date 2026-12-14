@@ -25,9 +25,14 @@ type metadata struct {
 	Name        string `json:"CFBundleName"`
 	BundleID    string `json:"CFBundleIdentifier"`
 }
+type indexedName struct {
+	lower    string
+	initials string
+}
 type Application struct {
 	ID, Path, Title string
 	names           []string
+	indexedNames    []indexedName
 }
 type cachedApplication struct {
 	app   Application
@@ -49,10 +54,11 @@ type Catalog struct {
 	checked    time.Time
 	platform   string
 	diskPath   string
+	icon       func(string) string
 }
 
 func New(roots []string) *Catalog {
-	return &Catalog{roots: append([]string(nil), roots...), read: readMetadata, icons: map[string]string{}, launch: launchApplication, platform: runtime.GOOS}
+	return &Catalog{roots: append([]string(nil), roots...), read: readMetadata, icon: readIcon, icons: map[string]string{}, launch: launchApplication, platform: runtime.GOOS}
 }
 
 func DefaultRoots() []string {
@@ -144,7 +150,8 @@ func (c *Catalog) refresh(ctx context.Context, force bool) error {
 						}
 						if len(title) <= 256 && len(path) <= 512 {
 							hash := sha256.Sum256([]byte(path))
-							app := Application{ID: hex.EncodeToString(hash[:16]), Path: path, Title: title, names: searchNames(title, meta.Name, filename)}
+							names := searchNames(title, meta.Name, filename)
+							app := Application{ID: hex.EncodeToString(hash[:16]), Path: path, Title: title, names: names, indexedNames: buildIndexedNames(names)}
 							apps = append(apps, app)
 							cache[path] = cachedApplication{app: app, stamp: stamp, at: time.Now()}
 							seen[resolved] = true
@@ -206,29 +213,46 @@ func (c *Catalog) refreshInBackgroundLocked() {
 	}()
 }
 
-func match(name, query string) float64 {
-	name, query = strings.ToLower(name), strings.ToLower(query)
-	if name == query {
+func buildIndexedNames(names []string) []indexedName {
+	indexed := make([]indexedName, 0, len(names))
+	for _, name := range names {
+		lower := strings.ToLower(name)
+		words := strings.FieldsFunc(lower, func(r rune) bool { return r == ' ' || r == '-' || r == '_' || r == '.' })
+		initials := ""
+		if len(words) > 1 {
+			var b strings.Builder
+			b.Grow(len(words))
+			for _, word := range words {
+				for _, r := range word {
+					b.WriteRune(r)
+					break
+				}
+			}
+			initials = b.String()
+		}
+		indexed = append(indexed, indexedName{lower: lower, initials: initials})
+	}
+	return indexed
+}
+
+func matchIndexed(name indexedName, lowerQuery string) float64 {
+	if name.lower == lowerQuery {
 		return .8
 	}
-	if strings.HasPrefix(name, query) {
+	if strings.HasPrefix(name.lower, lowerQuery) {
 		return .75
 	}
-	if strings.Contains(name, query) {
+	if strings.Contains(name.lower, lowerQuery) {
 		return .65
 	}
-	words := strings.FieldsFunc(name, func(r rune) bool { return r == ' ' || r == '-' || r == '_' || r == '.' })
-	initials := ""
-	for _, word := range words {
-		for _, r := range word {
-			initials += string(r)
-			break
-		}
-	}
-	if len(words) > 1 && strings.HasPrefix(initials, query) {
+	if name.initials != "" && strings.HasPrefix(name.initials, lowerQuery) {
 		return .55
 	}
 	return 0
+}
+
+func match(name, query string) float64 {
+	return matchIndexed(buildIndexedNames([]string{name})[0], strings.ToLower(query))
 }
 
 func (c *Catalog) Search(ctx context.Context, p protocol.SearchParams) (protocol.SearchResult, error) {
@@ -257,20 +281,35 @@ func (c *Catalog) Search(ctx context.Context, p protocol.SearchParams) (protocol
 	if query == "" || p.Limit < 1 {
 		return result, nil
 	}
+	lowerQuery := strings.ToLower(query)
+	type matchedItem struct {
+		item protocol.SearchItem
+		path string
+	}
+	matched := make([]matchedItem, 0, min(len(apps), 32))
 	for _, app := range apps {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
 		score := 0.0
-		for _, name := range app.names {
-			score = max(score, match(name, query))
+		if len(app.indexedNames) > 0 {
+			for _, name := range app.indexedNames {
+				score = max(score, matchIndexed(name, lowerQuery))
+			}
+		} else {
+			for _, name := range app.names {
+				score = max(score, match(name, lowerQuery))
+			}
 		}
 		if score > 0 {
-			result.Items = append(result.Items, protocol.SearchItem{ID: app.ID, Title: app.Title, Subtitle: app.Path, CommandID: "launch", Input: app.ID, Score: score})
+			matched = append(matched, matchedItem{
+				item: protocol.SearchItem{ID: app.ID, Title: app.Title, Subtitle: app.Path, CommandID: "launch", Input: app.ID, Score: score},
+				path: app.Path,
+			})
 		}
 	}
-	sort.Slice(result.Items, func(i, j int) bool {
-		a, b := result.Items[i], result.Items[j]
+	sort.Slice(matched, func(i, j int) bool {
+		a, b := matched[i].item, matched[j].item
 		if a.Score != b.Score {
 			return a.Score > b.Score
 		}
@@ -279,32 +318,75 @@ func (c *Catalog) Search(ctx context.Context, p protocol.SearchParams) (protocol
 		}
 		return a.ID < b.ID
 	})
-	if len(result.Items) > min(p.Limit, 20) {
-		result.Items = result.Items[:min(p.Limit, 20)]
+	limit := min(p.Limit, 20)
+	if len(matched) > limit {
+		matched = matched[:limit]
 	}
-	for i := range result.Items {
+	result.Items = make([]protocol.SearchItem, len(matched))
+	type missingIcon struct {
+		index  int
+		path   string
+		stamp  string
+		icon   string
+		loaded bool
+	}
+	missing := make([]missingIcon, 0)
+	c.mu.Lock()
+	for i, entry := range matched {
+		result.Items[i] = entry.item
+		if icon, exists := c.icons[entry.path]; exists {
+			result.Items[i].Icon = icon
+		} else {
+			missing = append(missing, missingIcon{index: i, path: entry.path, stamp: c.cache[entry.path].stamp})
+		}
+	}
+	iconLoader := c.icon
+	c.mu.Unlock()
+	if iconLoader == nil {
+		iconLoader = readIcon
+	}
+	if len(missing) == 1 {
 		if ctx.Err() != nil {
 			return protocol.SearchResult{}, ctx.Err()
 		}
-		for _, app := range apps {
-			if app.ID != result.Items[i].ID {
+		missing[0].icon = iconLoader(missing[0].path)
+		missing[0].loaded = true
+	} else if len(missing) > 1 {
+		jobs := make(chan int, len(missing))
+		for i := range missing {
+			jobs <- i
+		}
+		close(jobs)
+		workers := min(len(missing), 4)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					missing[idx].icon = iconLoader(missing[idx].path)
+					missing[idx].loaded = true
+				}
+			})
+		}
+		wg.Wait()
+	}
+	if len(missing) > 0 {
+		c.mu.Lock()
+		for _, entry := range missing {
+			if !entry.loaded {
 				continue
 			}
-			c.mu.Lock()
-			cached := c.cache[app.Path]
-			icon, exists := c.icons[app.Path]
-			c.mu.Unlock()
-			if !exists {
-				icon = readIcon(app.Path)
-				c.mu.Lock()
-				if current, ok := c.cache[app.Path]; ok && current.stamp == cached.stamp {
-					c.icons[app.Path] = icon
-				}
-				c.mu.Unlock()
+			if current, ok := c.cache[entry.path]; ok && current.stamp == entry.stamp {
+				c.icons[entry.path] = entry.icon
 			}
-			result.Items[i].Icon = icon
-			break
+			result.Items[entry.index].Icon = entry.icon
 		}
+		c.mu.Unlock()
+	}
+	if ctx.Err() != nil {
+		return protocol.SearchResult{}, ctx.Err()
 	}
 	return result, nil
 }

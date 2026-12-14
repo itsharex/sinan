@@ -1,5 +1,5 @@
 import PluginIcon from '../../../../packages/ui-components/PluginIcon';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Events } from '@wailsio/runtime';
 import { disposePaste, escapeAction, filterPasteResults, MAX_PASTE_TEXT_BYTES, pasteBackspaceText, readPastedImage } from './paste';
 import type { PastedInput } from './paste';
@@ -9,6 +9,7 @@ import {UpdateNotice} from '../../../../plugins/system-settings/frontend/Updates
 import { keyCombination, formatShortcut } from '../../../../plugins/system-settings/frontend/Shortcut';
 import Recovery from './Recovery';
 import { isSearchOpenKey } from './searchKeyboard';
+import { applySearchUpdate, shouldShowResultsPanel } from './searchState';
 import PluginViewBoundary from './PluginViewBoundary';
 import type { SettingsSchema } from '../../../../plugins/system-settings/frontend/Settings';
 import { Execute, LauncherStatus, Refresh, ResizeLauncher, Snapshot, StartSearch, CancelSearch, HideLauncher, OpenSettings, OpenPluginCommand, OpenPluginCommandWithInput, DetachShortcutSettings, DetachTrustedView, CloseTrustedView, ClosePluginView, StartPasteSearch, ClearPaste, OpenPasteCommand, ResetToSearch } from '../bindings/sinan/apps/desktop/hostservice';
@@ -34,12 +35,19 @@ export default function App() {
   const pasteSearchSequence = useRef(0);
   const escapeRef = useRef<() => void>(() => {});
   const [commands, setCommands] = useState<SearchItem[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [searchSettled, setSearchSettled] = useState(false);
   const [searchFailures, setSearchFailures] = useState(0);
   const searchSequence = useRef(Date.now() * 1000);
   const activeSequence = useRef('');
+  const runningSequence = useRef(0);
+  const lastAppliedSequence = useRef('');
+  const commandsRef = useRef<SearchItem[]>([]);commandsRef.current=commands;
+  const searchSettledRef = useRef(false);searchSettledRef.current=searchSettled;
+  const searchFailuresRef = useRef(0);searchFailuresRef.current=searchFailures;
   const [selection, setSelection] = useState({ key: '', manual: false });
+  const selectionRef = useRef(selection);selectionRef.current=selection;
   const latestPlugins = useRef(data.plugins);latestPlugins.current=data.plugins;
+  const pluginById = useMemo(() => new Map(data.plugins.map(plugin => [plugin.id, plugin])), [data.plugins]);
   const pointerPosition = useRef<{ x: number; y: number }>();
   const [active, setActive] = useState<{ plugin: Plugin; command: Command; localArchive?: string }>();
   const activeRef = useRef(active);activeRef.current=active;
@@ -101,7 +109,9 @@ export default function App() {
         disposePaste(pastedRef.current);pastedRef.current=undefined;setPasted(undefined);setPasteReading(false);
         void ClearPaste(pasteSearchSequence.current).catch(()=>{});
       }
-      activeSequence.current='';setSearchItems([]);setCommands([]);setSearching(false);setSearchFailures(0);
+      activeSequence.current='';lastAppliedSequence.current='';
+      if(runningSequence.current){const prev=runningSequence.current;runningSequence.current=0;void CancelSearch(prev).catch(()=>{});}
+      setSearchItems([]);setCommands([]);setSearchSettled(false);setSearchFailures(0);
       setRecovery(false); setActive(undefined); if(!options.preserveInput)setQuery(''); setResumeSearch(value=>value+1); setSelection({ key: '', manual: false });
       setInput(''); setOutput(''); setError(''); setBusy(false);
       void LauncherStatus().then(setShortcutError).catch(() => {});
@@ -182,14 +192,22 @@ export default function App() {
     const shell = shellRef.current;
     if (!shell) return;
     let previous = 0;
-    const observer = new ResizeObserver(() => {
+    let frame = 0;
+    const syncHeight = () => {
+      frame = 0;
       const height = Math.ceil(shell.getBoundingClientRect().height);
       if (height === previous) return;
       previous = height;
       void ResizeLauncher(height).catch(() => {});
+    };
+    const observer = new ResizeObserver(() => {
+      if (!frame) frame = requestAnimationFrame(syncHeight);
     });
     observer.observe(shell);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, []);
 
   const hasQuery = query.trim().length > 0 || !!pasted;
@@ -201,37 +219,80 @@ export default function App() {
   }, [pasted, searchItems, query, data]);
   useEffect(() => Events.On('search:update', event => {
     const update = event.data as SearchUpdate;
-    if (update.queryId !== activeSequence.current) return;
-    const next = update.items ?? [];
-    setSearchItems(next);setCommands(pastedRef.current ? filterPasteResults(next, searchRef.current?.value ?? '', latestPlugins.current) : next);
+    const result = applySearchUpdate(
+      {
+        items: commandsRef.current,
+        selection: selectionRef.current,
+        settled: searchSettledRef.current,
+        failures: searchFailuresRef.current,
+        lastAppliedQueryId: lastAppliedSequence.current,
+      },
+      update,
+      activeSequence.current,
+      pastedRef.current ? items => filterPasteResults(items, searchRef.current?.value ?? '', latestPlugins.current) : undefined,
+    );
+    if (!result.applied) return;
+    lastAppliedSequence.current = result.lastAppliedQueryId;
+    commandsRef.current = result.items;
+    selectionRef.current = result.selection;
+    searchSettledRef.current = result.settled;
+    searchFailuresRef.current = result.failures;
+    setSearchItems(update.items ?? []);
+    setCommands(result.items);
     // Follow ranking until the user chooses a row. Keep key and intent in one
     // state update so keyboard events and provider results can safely share a batch.
-    setSelection(current => current.manual && next.some(item => item.key === current.key)
-      ? current : { key: next[0]?.key ?? '', manual: false });
-    setSearching(!update.done);
-    setSearchFailures(update.failures?.length ?? 0);
+    setSelection(result.selection);
+    setSearchSettled(result.settled);
+    setSearchFailures(result.failures);
   }), []);
 
+  useEffect(() => () => {
+    if (runningSequence.current) {
+      const prev = runningSequence.current;
+      runningSequence.current = 0;
+      void CancelSearch(prev).catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
+    if (!connected || !hasQuery || recovery || active) {
+      if (runningSequence.current) {
+        const prev = runningSequence.current;
+        runningSequence.current = 0;
+        void CancelSearch(prev).catch(() => {});
+      }
+      activeSequence.current = '';
+      lastAppliedSequence.current = '';
+      setSearchItems([]);
+      setCommands([]);
+      setSearchSettled(false);
+      setSearchFailures(0);
+      setSelection({ key: '', manual: false });
+      return;
+    }
     const sequence = ++searchSequence.current;
     activeSequence.current = String(sequence);
-    setSelection({ key: '', manual: false });
-    setCommands([]); setSearchFailures(0);
-    if (!connected || !hasQuery || recovery || active) { setSearching(false); return; }
-    setSearching(true);
+    runningSequence.current = sequence;
     const request = pasted ? (() => {
       pasteSearchSequence.current=sequence;
       return StartPasteSearch(sequence, pasted.kind==='text' ? {text:pasted.text} : {image:{dataBase64:pasted.dataBase64}});
     })() : StartSearch(sequence, query);
     void request.catch((reason: unknown) => {
-      if (activeSequence.current === String(sequence)) { setSearching(false); setError(reason instanceof Error ? reason.message : '搜索请求失败，请重试。'); }
+      if (activeSequence.current === String(sequence)) {
+        lastAppliedSequence.current = String(sequence);
+        setSearchItems([]);
+        setCommands([]);
+        setSearchSettled(true);
+        setSearchFailures(0);
+        setError(reason instanceof Error ? reason.message : '搜索请求失败，请重试。');
+      }
     });
-    return () => { activeSequence.current = ''; void CancelSearch(sequence).catch(() => {}); };
   }, [pasted ? 'paste' : query, pasted, connected, recovery, active, data, resumeSearch]);
 
   function clearPasteState() {
     pasteLoading.current++;disposePaste(pastedRef.current);pastedRef.current=undefined;setPasted(undefined);setPasteReading(false);
-    setSearchItems([]);setCommands([]);activeSequence.current='';
+    setSearchItems([]);setCommands([]);setSearchSettled(false);activeSequence.current='';lastAppliedSequence.current='';
+    if (runningSequence.current) { const prev = runningSequence.current; runningSequence.current = 0; void CancelSearch(prev).catch(() => {}); }
     void ClearPaste(pasteSearchSequence.current).catch(()=>{});
   }
   function backspacePaste() {
@@ -243,7 +304,7 @@ export default function App() {
   function resetShell() {
     generation.current++;clearPasteState();
     setActive(undefined);setRecovery(false);setQuery('');setInput('');setOutput('');setError('');setBusy(false);
-    setSelection({key:'',manual:false});setSearching(false);setSearchFailures(0);
+    setSelection({key:'',manual:false});setSearchSettled(false);setSearchFailures(0);
     requestAnimationFrame(()=>searchRef.current?.focus());
   }
   escapeRef.current=()=>{
@@ -271,7 +332,7 @@ export default function App() {
       if (!image && new TextEncoder().encode(text).length>MAX_PASTE_TEXT_BYTES) throw new Error('粘贴文本超过 64 KiB');
       const next:PastedInput=image ? await readPastedImage(image) : {kind:'text',text};
       if(ticket!==pasteLoading.current || openedAt!==generation.current || searchRef.current?.value) {disposePaste(next);return;}
-      setSearchItems([]);setCommands([]);pastedRef.current=next;setPasted(next);setQuery('');setOutput('');setError('');setSelection({key:'',manual:false});
+      setSearchItems([]);setCommands([]);setSearchSettled(false);lastAppliedSequence.current='';pastedRef.current=next;setPasted(next);setQuery('');setOutput('');setError('');setSelection({key:'',manual:false});
     } catch(reason) {if(ticket===pasteLoading.current)setError(reason instanceof Error ? reason.message : '无法读取粘贴内容');}
     finally {if(ticket===pasteLoading.current)setPasteReading(false);}
   }
@@ -389,6 +450,8 @@ export default function App() {
     }
   }
 
+  const showResults = shouldShowResultsPanel(hasQuery, commands.length, searchSettled);
+
   return <main ref={shellRef} className={`shell${active || recovery ? " plugin-view" : ""}${detached ? " detached" : ""}`}
     onPointerEnter={event => { pointerPosition.current = { x: event.screenX, y: event.screenY }; }}
     onPointerMove={event => {
@@ -425,8 +488,8 @@ export default function App() {
       <div className="search">
         {pasted ? <div className={`paste-preview ${pasted.kind}`} aria-label={pasted.kind==='image' ? '粘贴图片预览' : '粘贴文本预览'}>
           {pasted.kind==='image' ? <img src={pasted.previewURL} alt="粘贴的图片" /> : <span>{pasted.text.replace(/\s+/g,' ').trim().slice(0,160)}</span>}
-        </div> : <svg className={`compass${searching ? ' searching' : ''}`} viewBox="0 0 24 24" aria-hidden="true"><circle cx="11.2" cy="11.2" r="8.2"/><path d="m18.2 18.2 2.4 2.4"/><g className="compass-needle" transform="translate(11.2 11.2) rotate(45)"><path className="compass-tip" d="M0-6.5-2.8.5 0-1 2.8.5Z"/><path className="compass-tail" d="M-2.3 1.7 0 .3 2.3 1.7 0 6.5Z"/></g></svg>}
-        <input ref={searchRef} autoFocus spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="搜索命令" role="combobox" aria-autocomplete="list" aria-expanded={hasQuery} aria-controls="search-results" aria-activedescendant={hasQuery && commands[selected] ? `search-result-${selected}` : undefined} placeholder={pasted ? "筛选结果…" : pasteReading ? "正在读取图片…" : "搜索…"} onPaste={event=>void handlePaste(event)} value={query} onChange={event => { pasteLoading.current++;setPasteReading(false);setQuery(event.target.value); setSelection({ key: '', manual: false }); setOutput(''); setError(''); }} onKeyDown={event => {
+        </div> : <svg className="compass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11.2" cy="11.2" r="8.2"/><path d="m18.2 18.2 2.4 2.4"/><g className="compass-needle" transform="translate(11.2 11.2) rotate(45)"><path className="compass-tip" d="M0-6.5-2.8.5 0-1 2.8.5Z"/><path className="compass-tail" d="M-2.3 1.7 0 .3 2.3 1.7 0 6.5Z"/></g></svg>}
+        <input ref={searchRef} autoFocus spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="搜索命令" role="combobox" aria-autocomplete="list" aria-expanded={showResults} aria-controls="search-results" aria-activedescendant={showResults && commands[selected] ? `search-result-${selected}` : undefined} placeholder={pasted ? "筛选结果…" : pasteReading ? "正在读取图片…" : "搜索…"} onPaste={event=>void handlePaste(event)} value={query} onChange={event => { pasteLoading.current++;setPasteReading(false);setQuery(event.target.value); setOutput(''); setError(''); }} onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === 'Backspace' && pasted && query.length===0) {event.preventDefault();backspacePaste();return;}
           if (event.key === 'ArrowDown') { event.preventDefault(); moveSelection(1); }
@@ -436,14 +499,17 @@ export default function App() {
         <button className="manage-button" aria-label="管理插件" title="管理插件" onClick={openManager}>···{shortcutError && <span className="warning-dot" />}</button>
         <UpdateNotice bridge={settingsBridge.updates} onOpen={()=>void OpenSettings().catch(()=>setError('无法打开设置。'))}/>
       </div>
-      {hasQuery && <>
+      {showResults && <>
         <div id="search-results" className="command-list" role="listbox" aria-label="搜索结果">
-          {commands.map((item, index) => <button ref={element => { commandRefs.current[index] = element; }} className={`command ${index === selected ? 'selected' : ''}`} key={item.key} data-search-key={item.key} id={`search-result-${index}`} role="option" aria-selected={index === selected} onClick={() => choose(index)}>
-            <PluginIcon name={data.plugins.find(plugin=>plugin.id===item.pluginId)?.name??item.title} icon={item.icon||data.plugins.find(plugin=>plugin.id===item.pluginId)?.icon} className="command-icon"/><span><strong>{item.title}</strong><small>{item.subtitle}</small></span><span className="open">↵</span>
-          </button>)}
-          {!commands.length && <div className="empty">{searching ? '搜索中…' : '没有匹配的命令'}</div>}
+          {commands.map((item, index) => {
+            const plugin = pluginById.get(item.pluginId);
+            return <button ref={element => { commandRefs.current[index] = element; }} className={`command ${index === selected ? 'selected' : ''}`} key={item.key} data-search-key={item.key} id={`search-result-${index}`} role="option" aria-selected={index === selected} onClick={() => choose(index)}>
+              <PluginIcon name={plugin?.name??item.title} icon={item.icon||plugin?.icon} className="command-icon"/><span><strong>{item.title}</strong><small>{item.subtitle}</small></span><span className="open">↵</span>
+            </button>;
+          })}
+          {!commands.length && <div className="empty">没有匹配的命令</div>}
         </div>
-        <footer><span>{commands.length} 个结果{searching ? ' · 搜索中…' : searchFailures ? ` · ${searchFailures} 个来源暂不可用` : ''}</span><span>↑ ↓ 选择　{spaceToOpen ? '↵ / 空格' : '↵'} 打开　esc 返回 / 隐藏</span></footer>
+        <footer><span>{commands.length} 个结果{searchFailures ? ` · ${searchFailures} 个来源暂不可用` : ''}</span><span>↑ ↓ 选择　{spaceToOpen ? '↵ / 空格' : '↵'} 打开　esc 返回 / 隐藏</span></footer>
       </>}
     </section>}
     {!active && output && <output aria-live="polite">{output}</output>}

@@ -59,7 +59,7 @@ jobs:
         run: |
           node --test packages/plugin-sdk/theme/runtime.test.mjs
           node --test internal/plugin/uihost/gtk_bridge.test.mjs internal/plugin/uihost/webview_bridge.test.mjs
-          node --experimental-strip-types --test apps/desktop/frontend/tests/paste.test.mjs apps/desktop/frontend/tests/searchKeyboard.test.mjs
+          node --experimental-strip-types --test apps/desktop/frontend/tests/paste.test.mjs apps/desktop/frontend/tests/searchKeyboard.test.mjs apps/desktop/frontend/tests/searchState.test.mjs
       - name: Windows host preferences and clipboard authority regression
         if: runner.os == 'Windows'
         run: go test ./internal/kernel -run '^TestSearchPreferences|^TestStartupPreferences|^TestWindowOpacityPreferences|^TestRetentionPreferences|^TestLauncherPositionPreferences|^TestClipboardAuthority|^TestNotificationAuthority|^TestImageOutput|^TestWindowCommands|^TestDependency|^TestRequiredDependency'

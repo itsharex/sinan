@@ -431,3 +431,9 @@ macOS arm64 上通过插件无界面回归、生产构建与宿主临时目录�
 ### 插件商店慢速下载
 
 macOS、Windows、Linux 共用的插件包下载器将单个候选的时限从一分钟提高到五分钟，并区分传输中断、超时与包校验失败。核对了 OCR 0.3.0 六目标的 GitHub 资产与线上登记记录。macOS arm64 使用修正后的宿主下载器实际耗时 85 秒，通过大小与 SHA-256 校验并完成 ZIP 暂存。标准无界面回归、桌面构建与下载链路静态检查通过。macOS amd64、Windows 和 Linux 的两种目标架构均通过下载器测试程序交叉编译，未在目标机器执行。Windows CI 已纳入故障回归，远端尚未运行。未运行桌面安装或发行宿主修复。见 [ADR 0072](adr/0072-background-plugin-installation.md#2026-11-18-补充慢速下载与错误提示)。
+
+### 搜索响应优化与无闪烁结果保留
+
+三端共用 Go 搜索路径与前端 Shell 状态优化：内核新增纯内存 `SearchSnapshot` 与 `AvailablePlugins`，并在插件实例创建时缓存包内图标，避免搜索路径反复读盘与计算依赖目录指纹；搜索协调器增加 35 毫秒短合并窗口与有界 PNG 图标校验缓存；应用检索预处理匹配字段与首字母并对冷图标做有界并发读取（保留原有磁盘缓存格式与各平台图标提取实现）；前端移除“搜索中…”状态文案及指南针偏转动画，输入时保留上一轮结果与选区直至新结果覆盖，同时以 `requestAnimationFrame` 合帧上报高度并在宿主布局未变时跳过原生窗口缩放与定位。本次不改动公开协议、SDK、权限边界或插件商店格式，不涉及两个独立插件仓库联动。
+
+macOS arm64 本地通过前端无界面测试（含新增搜索状态机用例）、主题与 UI 桥 JS 测试、前端类型检查与生产构建、本机桌面及内置插件构建、`go vet`，以及相关包的 Go 竞态回归；Windows 与 Linux 的 amd64、arm64 完成 `internal/kernel`、`internal/search`、`plugins/system-app-search/cmd` 交叉编译检查，三平台 CI 已纳入新增前端状态机用例。未在本地执行真实桌面、原生 WebView（WKWebView/WebView2/WebKitGTK）、输入法、窗口缩放手感及 Windows/Linux 目标机实测。

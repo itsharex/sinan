@@ -25,6 +25,15 @@ type trustedWindow struct {
 	key    string
 }
 
+type launcherLayout struct {
+	valid            bool
+	screenID         string
+	positionPercent  int
+	clampedRequested int
+	x, y             int
+	height           int
+}
+
 type launcher struct {
 	retention       mainRetention
 	inputTarget     uintptr
@@ -39,6 +48,7 @@ type launcher struct {
 	detached        map[uint]trustedWindow
 	newWindow       func() *application.WebviewWindow
 	dialogs         map[*application.WebviewWindow]int
+	lastLayout      launcherLayout
 }
 
 func (l *launcher) show() {
@@ -99,6 +109,7 @@ func (l *launcher) presentLocked(state mainResume) {
 	if l.topOffset != nil {
 		l.positionPercent = l.topOffset()
 	}
+	l.lastLayout = launcherLayout{}
 	if !l.layoutLocked() {
 		l.window.Center()
 	}
@@ -139,11 +150,16 @@ func (l *launcher) resize(window *application.WebviewWindow, height int) {
 		return
 	}
 	l.requestedHeight = height
+	clamped := max(launcherMinHeight, min(launcherMaxHeight, height))
+	if l.lastLayout.valid && l.lastLayout.screenID == l.screenID && l.lastLayout.positionPercent == l.positionPercent && l.lastLayout.clampedRequested == clamped {
+		return
+	}
 	l.layoutLocked()
 }
 
 func (l *launcher) layoutLocked() bool {
-	height := max(launcherMinHeight, min(launcherMaxHeight, l.requestedHeight))
+	clamped := max(launcherMinHeight, min(launcherMaxHeight, l.requestedHeight))
+	height := clamped
 	var x, y int
 	area, ok := screenWorkArea(l.screenID)
 	if ok {
@@ -152,9 +168,26 @@ func (l *launcher) layoutLocked() bool {
 	} else {
 		x, y = l.window.Position()
 	}
+	if ok && l.lastLayout.valid && l.lastLayout.screenID == l.screenID && l.lastLayout.positionPercent == l.positionPercent && l.lastLayout.x == x && l.lastLayout.y == y && l.lastLayout.height == height {
+		l.lastLayout.clampedRequested = clamped
+		return true
+	}
 	// macOS changes the origin when resizing; apply the fitted origin last.
 	l.window.SetSize(launcherWidth, height)
 	l.window.SetPosition(x, y)
+	if ok {
+		l.lastLayout = launcherLayout{
+			valid:            true,
+			screenID:         l.screenID,
+			positionPercent:  l.positionPercent,
+			clampedRequested: clamped,
+			x:                x,
+			y:                y,
+			height:           height,
+		}
+	} else {
+		l.lastLayout = launcherLayout{}
+	}
 	return ok
 }
 
@@ -276,6 +309,7 @@ func (l *launcher) detach(window *application.WebviewWindow, title, key string) 
 	screenID := l.screenID
 	l.screenID = ""
 	l.requestedHeight = launcherMinHeight
+	l.lastLayout = launcherLayout{}
 	restoreOpacity := l.opacityPercent >= 30 && l.opacityPercent < 100
 	l.opacityPercent = 100
 	l.mu.Unlock()

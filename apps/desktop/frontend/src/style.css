@@ -121,14 +121,6 @@ svg {
   color: var(--accent);
 }
 
-.compass-needle {
-  transition: transform 280ms var(--ease-out);
-}
-
-.compass.searching .compass-needle {
-  transform: translate(11.2px, 11.2px) rotate(68deg);
-}
-
 .compass-tip {
   fill: var(--accent);
   stroke: none;
