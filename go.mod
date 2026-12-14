@@ -2,7 +2,10 @@ module sinan
 
 go 1.26.0
 
-require github.com/wailsapp/wails/v3 v3.0.0
+require (
+	github.com/mozillazg/go-pinyin v0.21.0
+	github.com/wailsapp/wails/v3 v3.0.0
+)
 
 require git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
 

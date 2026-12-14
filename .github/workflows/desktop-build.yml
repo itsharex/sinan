@@ -78,6 +78,9 @@ jobs:
       - name: Windows host update regression
         if: runner.os == 'Windows'
         run: go test ./internal/buildinfo ./internal/hostupdate ./plugins/system-settings/update
+      - name: Windows pinyin and search matching regression
+        if: runner.os == 'Windows'
+        run: go test ./packages/plugin-sdk/searchtext ./internal/search
       - name: Ensure Inno Setup 6.3+ on Windows
         if: runner.os == 'Windows'
         shell: pwsh

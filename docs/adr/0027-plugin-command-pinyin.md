@@ -21,3 +21,7 @@
 SDK 回归覆盖原文保留、去重、全拼和首字母；搜索聚合回归覆盖 shezhi / she zhi / SZ、chajianguanli / cjgl、标题和关键词别名、中文英文共存、精确排序、禁用及 searchOnly 排除、元数据变化和缓存容量。应用插件已有拼音、目录与快照测试继续通过。
 
 拼音转换仍只在 macOS + cgo 提供，其他平台保留原文匹配；多音字依赖系统转换，不保证全部读音。本次没有改变插件协议、manifest 或权限。
+
+### 2026-12-14 补充：补齐跨平台纯 Go 拼音转写
+
+`packages/plugin-sdk/searchtext` 在非 `darwin && cgo` 平台（Windows、Linux 及无 CGO 构建）接入纯 Go `github.com/mozillazg/go-pinyin` 实现，与 macOS Foundation 共享同一 `Aliases` 契约，支持带空格全拼、连续全拼与首字母，中英数字混合输出对齐 macOS 格式；macOS + cgo 继续保留 Foundation 原生转换。非 macOS 路径按单字默认读音转换，不保证多音字全部读音。原仅限 darwin 的 `searchtext` 与 `internal/search` 拼音测试已转为全平台回归，Windows CI 同步纳入这两个包；不涉及插件协议、manifest 或权限变更。

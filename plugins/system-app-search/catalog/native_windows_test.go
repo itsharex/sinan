@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -39,7 +38,10 @@ func TestPlatformWindowsShortcutInspectionAndAppsFolder(t *testing.T) {
 	validLink := filepath.Join(dir, "ValidTool.lnk")
 	writePlatformShortcut(t, validLink, executable, iconPath)
 	info := inspectApplicationEntry(validLink)
-	if !info.Exists || info.IsDir || !strings.EqualFold(filepath.Clean(info.TargetPath), filepath.Clean(executable)) {
+	gotStat, gotErr := os.Stat(info.TargetPath)
+	wantStat, wantErr := os.Stat(executable)
+	sameTarget := info.TargetPath != "" && gotErr == nil && wantErr == nil && os.SameFile(gotStat, wantStat)
+	if !info.Exists || info.IsDir || !sameTarget {
 		t.Fatalf("valid shortcut inspection failed: %+v (want %s)", info, executable)
 	}
 
