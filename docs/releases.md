@@ -101,3 +101,9 @@ GitHub 的 [runner 文档](https://docs.github.com/en/actions/reference/runners/
 本版修复受限终端与开发实例中插件中心下载/迁移目录、隔离 WebView2 用户数据目录不可写的问题（[ADR 0092](adr/0092-plugin-center-writable-scratch-fallback.md)、[ADR 0093](adr/0093-webview2-profile-writable-fallback.md)），并改为每实例共享 WebView2 Environment 与浏览器进程、每视图独立 InPrivate Profile，预热控制器接管前预加载空白页并设置主题背景色，快捷键打开复用冷加载预算（[ADR 0091](adr/0091-windows-embedded-first-paint-and-shortcut-budget.md)、[ADR 0094](adr/0094-shared-webview2-browser-process.md)）。协议、插件清单与发布格式不变。
 
 [Sinan v0.7.1](https://github.com/zhyipeng/sinan/releases/tag/v0.7.1) 已公开，[六目标发行流水线](https://github.com/zhyipeng/sinan/actions/runs/47482885992) 通过；六个归档的 GitHub SHA-256 与 `SHA256SUMS.txt` 已核对一致。真实桌面的首屏耗时、白闪、焦点/输入法、多 DPI、系统剪贴板与插件中心交互仍未验收；macOS 仍为 ad-hoc 签名，Windows/Linux 仍为便携目录。
+
+## v0.7.2 已公开
+
+本版优化搜索响应延迟并消除输入过程的结果列表闪烁：内核新增纯内存 `SearchSnapshot` 与 `AvailablePlugins` 并缓存插件图标，避免搜索路径重复读盘与计算依赖指纹；搜索协调器增加 35 毫秒短合并窗口与有界 PNG 图标校验缓存；应用检索预处理匹配字段与首字母并对冷图标有界并发读取；前端移除“搜索中…”状态文案及指南针偏转动画，输入时保留上次结果直至新结果覆盖，并以 `requestAnimationFrame` 合帧与宿主布局幂等检查减少原生窗口缩放。协议、插件清单与发布格式不变。
+
+[Sinan v0.7.2](https://github.com/zhyipeng/sinan/releases/tag/v0.7.2) 已公开，[六目标发行流水线](https://github.com/zhyipeng/sinan/actions/runs/49243079599) 全部通过；六个归档的 GitHub SHA-256 与 `SHA256SUMS.txt` 已逐项核对一致。真实桌面的连续打字手感、原生 WebView 渲染、输入法、窗口缩放与三端实机交互仍未验收；macOS 仍为 ad-hoc 签名，Windows/Linux 仍为便携目录。
